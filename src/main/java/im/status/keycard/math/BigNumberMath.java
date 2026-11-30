@@ -140,17 +140,17 @@ public class BigNumberMath {
     short divisorShift = (short) (aLen - nLen);
     short divisionRound = 0;
 
-    short firstDivisorDigit = (short) (n[(short) 0] & MOD_DIGIT_MASK);
+    short firstDivisorDigit = (short) (n[nOff] & MOD_DIGIT_MASK);
     short divisorBitShift = (short) (highestBit((short) (firstDivisorDigit + 1)) - 1);
-    byte secondDivisorDigit = n[(short) 1];
-    byte thirdDivisorDigit = n[(short) 2];
+    byte secondDivisorDigit = n[(short) (nOff + 1)];
+    byte thirdDivisorDigit = n[(short) (nOff + 2)];
 
     short dividendDigits, divisorDigit;
     short dividendBitShift, bitShift;
     short multiple;
 
     while (divisorShift >= 0) {
-      while (!shiftLesser(a, aOff, aLen, divisorShift, (short) (divisionRound > 0 ? divisionRound - 1 : 0), n, nLen)) {
+      while (!shiftLesser(a, aOff, aLen, divisorShift, (short) (divisionRound > 0 ? divisionRound - 1 : 0), n, nOff, nLen)) {
         dividendDigits = divisionRound == 0 ? 0 : (short) ((short) (a[(short) (aOff + divisionRound - 1)]) << MOD_DIGIT_LEN);
         dividendDigits |= (short) (a[(short)(aOff + divisionRound)] & MOD_DIGIT_MASK);
 
@@ -174,7 +174,7 @@ public class BigNumberMath {
           multiple = 1;
         }
 
-        timesMinus(a, aOff, aLen, divisorShift, multiple, n, nLen);
+        timesMinus(a, aOff, aLen, divisorShift, multiple, n, nOff, nLen);
       }
 
       divisionRound++;
@@ -308,7 +308,7 @@ public class BigNumberMath {
   /**
    * Checks if value shifted is less than divisor.
    */
-  private static boolean shiftLesser(byte[] value, short offset, short len, short shift, short start, byte[] n, short nLen) {
+  private static boolean shiftLesser(byte[] value, short offset, short len, short shift, short start, byte[] n, short nOff, short nLen) {
     short j;
 
     j = (short) (nLen + shift - len + start);
@@ -318,7 +318,7 @@ public class BigNumberMath {
       valShort = (short) (value[(short)(i + offset)] & MOD_DIGIT_MASK);
 
       if (j >= 0 && j < (short) nLen) {
-        divisorShort = (short) (n[j] & MOD_DIGIT_MASK);
+        divisorShort = (short) (n[(short) (nOff + j)] & MOD_DIGIT_MASK);
       }
       else {
         divisorShort = 0;
@@ -336,14 +336,14 @@ public class BigNumberMath {
   /**
    * Subtracts multiple of divisor from value.
    */
-  private void timesMinus(byte[] value, short offset, short len, short shift, short mult, byte[] n, short nLen) {
+  private void timesMinus(byte[] value, short offset, short len, short shift, short mult, byte[] n, short nOff, short nLen) {
     short accu = 0;
     short subtractionResult;
     short i = (short) (len - 1 - shift);
     short j = (short) (nLen - 1);
 
     for (; i >= 0 && j >= 0; i--, j--) {
-      accu = (short) (accu + (short) (mult * (n[j] & MOD_DIGIT_MASK)));
+      accu = (short) (accu + (short) (mult * (n[(short) (nOff + j)] & MOD_DIGIT_MASK)));
       subtractionResult = (short) ((value[(short)(offset + i)] & MOD_DIGIT_MASK) - (accu & MOD_DIGIT_MASK));
 
       value[(short)(offset + i)] = (byte) (subtractionResult & MOD_DIGIT_MASK);

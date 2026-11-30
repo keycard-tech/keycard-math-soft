@@ -22,7 +22,7 @@ javacard {
   cap {
     aid = '0xA0:0x00:0x00:0x08:0x04:0x00:0x02'
     packageName = 'im.status.keycard.math'
-    version = '1.0'
+    version = '1.1'
   }
 }
 
