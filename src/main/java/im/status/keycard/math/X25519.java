@@ -4,8 +4,8 @@ import javacard.framework.ISO7816;
 import javacard.framework.ISOException;
 
 /**
- * Curve25519 Diffie-Hellman, RFC 7748. Reported unsupported: the module that does it is the vendor's, and
- * what this build has instead is a modular arithmetic engine with no curve25519 in it.
+ * Curve25519 Diffie-Hellman, RFC 7748. Reported unsupported: the module that does it belongs to the
+ * platform, and what this build has instead is a modular arithmetic engine with no curve25519 in it.
  *
  * Unlike ed25519 there is nothing in this package to fall back to — a Montgomery ladder over
  * {@link BigNumberMath} would be a few dozen lines and has no caller yet, so it is not written here.

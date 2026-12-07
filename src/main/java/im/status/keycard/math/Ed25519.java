@@ -4,8 +4,8 @@ import javacard.framework.ISO7816;
 import javacard.framework.ISOException;
 
 /**
- * ed25519 signatures from the card's own module. Reported unsupported: the module is the vendor's, and what
- * this build has instead is a modular arithmetic engine with no ed25519 in it. Callers catch this and
+ * ed25519 signatures from the card's own module. Reported unsupported: the module belongs to the
+ * platform, and what this build has instead is a modular arithmetic engine with no ed25519 in it. Callers catch this and
  * do the Edwards arithmetic themselves, which is slower but needs nothing the software build lacks.
  *
  * Every method here would take RFC 8032 order: seed in, signature out, public key in.
