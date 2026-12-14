@@ -37,10 +37,15 @@ public class BigNumberMath {
   private Cipher multCipher;
   
   // Buffer offsets - matching reference implementation pattern
-  // Layout: [area1(92)] [area2(92)] [area3(92)]
+  // Layout: [area1(92)] [area2(92)] [area3(92)] [area4(32)]
   private static final short AREA1_OFF = (short) 0;
   private static final short AREA2_OFF = (short) (AREA1_OFF + RSA_BYTE_SIZE);
   private static final short AREA3_OFF = (short) (AREA2_OFF + RSA_BYTE_SIZE);
+  // Only BYTE_SIZE bytes: scratch for one nLen-sized value, not a full RSA block like the others.
+  private static final short AREA4_OFF = (short) (AREA3_OFF + RSA_BYTE_SIZE);
+
+  // Caps modRed's retry passes, which used to vary with the operand and leak via timing.
+  private static final short MOD_RED_MAX_EXTRA = 1;
 
   /**
    * Public constructor that allocates transient buffers needed for modular arithmetic operations.
@@ -66,10 +71,12 @@ public class BigNumberMath {
    * Performs modular addition: a = (a + b) mod n
    */
   public void modAdd(byte[] a, short aOff, short aLen, byte[] b, short bOff, short bLen, byte[] n, short nOff, short nLen) {
-    short carry = addBigInPlace(a, aOff, b, bOff, nLen);    
-    if ((carry != 0) || (ucmp256(a, aOff, n, nOff) > 0)) {
-      subBigInPlace(a, aOff, n, nOff, nLen);
-    }
+    short carry = addBigInPlace(a, aOff, b, bOff, nLen);
+    Util.arrayCopyNonAtomic(a, aOff, tmp, AREA4_OFF, nLen);
+    short borrow = subBigInPlace(tmp, AREA4_OFF, n, nOff, nLen);
+    // Selects with a mask instead of branching on the comparison, which leaked timing.
+    short needSub = (short) (carry | (short) (1 - borrow));
+    ctSelect(a, aOff, tmp, AREA4_OFF, nLen, needSub);
   }
   
   /**
@@ -124,13 +131,11 @@ public class BigNumberMath {
    * Performs modular subtraction: a = (a - b) mod n
    */
   public void modSub(byte[] a, short aOff, short aLen, byte[] b, short bOff, short bLen, byte[] n, short nOff, short nLen) {
-    // First compute a - b in-place in a
     short borrow = subBigInPlace(a, aOff, b, bOff, nLen);
-    
-    // If there's a borrow (result is negative), add n to a
-    if (borrow != 0) {
-      addBigInPlace(a, aOff, n, nOff, nLen);
-    }
+    // Same fix as modAdd: selects with a mask instead of branching on the borrow.
+    Util.arrayCopyNonAtomic(a, aOff, tmp, AREA4_OFF, nLen);
+    addBigInPlace(tmp, AREA4_OFF, n, nOff, nLen);
+    ctSelect(a, aOff, tmp, AREA4_OFF, nLen, borrow);
   }
   
   /**
@@ -150,7 +155,13 @@ public class BigNumberMath {
     short multiple;
 
     while (divisorShift >= 0) {
-      while (!shiftLesser(a, aOff, aLen, divisorShift, (short) (divisionRound > 0 ? divisionRound - 1 : 0), n, nLen)) {
+      short start = (short) (divisionRound > 0 ? divisionRound - 1 : 0);
+
+      // Fixed pass count instead of the data-dependent retry count that leaked timing;
+      // notDone masks passes past the round's real requirement into no-ops.
+      for (short pass = 0; pass <= MOD_RED_MAX_EXTRA; pass++) {
+        short notDone = shiftNotLesser(a, aOff, aLen, divisorShift, start, n, nLen);
+
         dividendDigits = divisionRound == 0 ? 0 : (short) ((short) (a[(short) (aOff + divisionRound - 1)]) << MOD_DIGIT_LEN);
         dividendDigits |= (short) (a[(short)(aOff + divisionRound)] & MOD_DIGIT_MASK);
 
@@ -174,11 +185,26 @@ public class BigNumberMath {
           multiple = 1;
         }
 
+        multiple = (short) (multiple * notDone);
+
         timesMinus(a, aOff, aLen, divisorShift, multiple, n, nLen);
       }
 
       divisionRound++;
       divisorShift--;
+    }
+  }
+
+  /**
+   * Constant-time conditional copy: dst[i] = flag != 0 ? src[i] : dst[i], for len bytes.
+   * flag must be 0 or 1; runs the same operations either way.
+   */
+  private static void ctSelect(byte[] dst, short dstOff, byte[] src, short srcOff, short len, short flag) {
+    byte mask = (byte) -flag;
+    for (short i = 0; i < len; i++) {
+      byte d = dst[(short) (dstOff + i)];
+      byte s = src[(short) (srcOff + i)];
+      dst[(short) (dstOff + i)] = (byte) ((s & mask) | (d & ~mask));
     }
   }
 
@@ -194,7 +220,7 @@ public class BigNumberMath {
   private short ucmp256(byte[] a, short aOff, byte[] b, short bOff) {
     short gt = 0;
     short eq = 1;
-    
+
     for (short i = 0 ; i < 32; i++) {
       short l = (short)(a[(short)(aOff + i)] & 0x00ff);
       short r = (short)(b[(short)(bOff + i)] & 0x00ff);
@@ -306,31 +332,28 @@ public class BigNumberMath {
   }
   
   /**
-   * Checks if value shifted is less than divisor.
+   * Checks if value shifted is NOT less than divisor (1) or is less (0). Branchless, to avoid
+   * leaking digit-match length through timing.
    */
-  private static boolean shiftLesser(byte[] value, short offset, short len, short shift, short start, byte[] n, short nLen) {
-    short j;
-
-    j = (short) (nLen + shift - len + start);
-    short valShort, divisorShort;
+  private static short shiftNotLesser(byte[] value, short offset, short len, short shift, short start, byte[] n, short nLen) {
+    short j = (short) (nLen + shift - len + start);
+    short gt = 0;
+    short eq = 1;
 
     for (short i = start; i < len; i++, j++) {
-      valShort = (short) (value[(short)(i + offset)] & MOD_DIGIT_MASK);
+      short valDigit = (short) (value[(short) (i + offset)] & MOD_DIGIT_MASK);
+      short divisorDigit = (j >= 0 && j < (short) nLen) ? (short) (n[j] & MOD_DIGIT_MASK) : 0;
 
-      if (j >= 0 && j < (short) nLen) {
-        divisorShort = (short) (n[j] & MOD_DIGIT_MASK);
-      }
-      else {
-        divisorShort = 0;
-      }
-      if (valShort < divisorShort) {
-        return true;
-      }
-      if (valShort > divisorShort) {
-        return false;
-      }
+      short d = (short) (divisorDigit - valDigit);
+      short xorVD = (short) (valDigit ^ divisorDigit);
+      short xorVd = (short) (valDigit ^ d);
+      short dXored = (short) (d ^ (short) (xorVD & xorVd));
+
+      gt |= (dXored >>> 15) & eq;
+      eq &= ((short) (xorVD - 1) >>> 15);
     }
-    return false;
+
+    return (short) (gt | eq);
   }
   
   /**
