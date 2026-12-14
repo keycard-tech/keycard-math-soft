@@ -47,6 +47,9 @@ public class BigNumberMath {
   // Caps modRed's retry passes, which used to vary with the operand and leak via timing.
   private static final short MOD_RED_MAX_EXTRA = 1;
 
+  // Caps timesMinus's trailing passes, same leak as MOD_RED_MAX_EXTRA above.
+  private static final short TIMES_MINUS_MAX_TRAILING = 4;
+
   /**
    * Public constructor that allocates transient buffers needed for modular arithmetic operations.
    */
@@ -376,14 +379,15 @@ public class BigNumberMath {
       }
     }
 
-    while (i >= 0 && accu != 0) {
+    // Fixed pass count instead of stopping at accu==0, which leaked the borrow's propagation
+    // length; passes past that point subtract 0 and are no-ops.
+    for (short extra = 0; extra < TIMES_MINUS_MAX_TRAILING && i >= 0; extra++, i--) {
       subtractionResult = (short) ((value[(short)(offset + i)] & MOD_DIGIT_MASK) - (accu & MOD_DIGIT_MASK));
       value[(short)(offset + i)] = (byte) (subtractionResult & MOD_DIGIT_MASK);
       accu = (short) ((accu >> MOD_DIGIT_LEN) & MOD_DIGIT_MASK);
       if (subtractionResult < 0) {
         accu++;
       }
-      i--;
     }
   }
 }
